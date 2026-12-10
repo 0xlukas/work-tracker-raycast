@@ -6,6 +6,7 @@ import {
   formatBalance,
   formatDay,
   formatHours,
+  formatMonth,
   parseTimeInput,
   relativeDay,
   startOfWeek,
@@ -51,7 +52,11 @@ test("day arithmetic on YYYY-MM-DD", () => {
   assert.equal(startOfWeek("2026-11-29"), "2026-11-23"); // a Sunday
   assert.equal(daysBetween("1970-01-01", "2026-11-23"), 20780);
   assert.equal(formatDay("2026-11-23"), "Monday, 23 November 2026");
+  assert.equal(formatMonth("2026-11-01"), "November 2026");
+  assert.equal(relativeDay("2026-11-23", "2026-11-23"), "Today");
   assert.equal(relativeDay("2026-11-22", "2026-11-23"), "Yesterday");
+  assert.equal(relativeDay("2026-11-24", "2026-11-23"), "Tomorrow");
+  assert.equal(relativeDay("2026-11-23", "2026-11-24"), "Yesterday");
 });
 
 test("Zurich time regardless of the Mac's time zone", () => {

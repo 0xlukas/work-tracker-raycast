@@ -43,6 +43,7 @@ export function changedFields(
 
 /** "Other" in WorkTracker's UI languages (Localizable.xcstrings). */
 const OTHER_NAMES = ["Other", "Andere"];
+const baseCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
 /**
  * The project a new entry starts with, as WorkTracker's entry sheet picks it: the active
@@ -52,11 +53,16 @@ const OTHER_NAMES = ["Other", "Andere"];
 export function defaultProject<P extends { name: string; archived: boolean; last_worked?: string; entries: number }>(
   projects: P[],
 ): P | undefined {
-  const active = projects.filter((project) => !project.archived);
-  const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
-  const other = active.find((project) => OTHER_NAMES.some((name) => same(name, project.name)));
-  if (other) return other;
-  return [...active].sort(
-    (a, b) => (b.last_worked ?? "").localeCompare(a.last_worked ?? "") || b.entries - a.entries,
-  )[0];
+  let best: P | undefined;
+  let bestWorked = "";
+  for (const project of projects) {
+    if (project.archived) continue;
+    if (OTHER_NAMES.some((name) => baseCollator.compare(name, project.name) === 0)) return project;
+    const worked = project.last_worked ?? "";
+    if (!best || worked > bestWorked || (worked === bestWorked && project.entries > best.entries)) {
+      best = project;
+      bestWorked = worked;
+    }
+  }
+  return best;
 }

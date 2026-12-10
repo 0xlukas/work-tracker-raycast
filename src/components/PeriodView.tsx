@@ -1,6 +1,7 @@
 import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
+import { useMemo } from "react";
 import { getSummary, listAbsences } from "../lib/api";
-import { dayCount, formatBalance, formatDay, formatHours } from "../lib/format";
+import { dayCount, formatBalance, formatDay, formatHours, formatMonth } from "../lib/format";
 import type { SummaryChunk, SummaryDay } from "../lib/types";
 import { CommonActions, ErrorEmptyView, balanceColor, useWorkTracker } from "../lib/ui";
 import { DayView } from "./DayView";
@@ -29,6 +30,9 @@ export function PeriodView({
   breakdown: "day" | "month";
 }) {
   const { data, isLoading, error, revalidate } = useWorkTracker(load, [from, to, breakdown]);
+  const halfDaySet = useMemo(() => new Set(data?.halfDays), [data?.halfDays]);
+  const reversedDays = useMemo(() => (data?.days ? [...data.days].reverse() : []), [data?.days]);
+  const reversedMonths = useMemo(() => (data?.months ? [...data.months].reverse() : []), [data?.months]);
   const common = <CommonActions onRefresh={revalidate} />;
   return (
     <List isLoading={isLoading} navigationTitle={title}>
@@ -49,17 +53,10 @@ export function PeriodView({
           </List.Section>
           <List.Section title={breakdown === "day" ? "Days" : "Months"}>
             {breakdown === "day"
-              ? [...(data.days ?? [])]
-                  .reverse()
-                  .map((day) => (
-                    <DayItem
-                      key={day.date}
-                      day={day}
-                      halfDay={data.halfDays.includes(day.date)}
-                      onChange={revalidate}
-                    />
-                  ))
-              : [...(data.months ?? [])].reverse().map((month) => <MonthItem key={month.month} month={month} />)}
+              ? reversedDays.map((day) => (
+                  <DayItem key={day.date} day={day} halfDay={halfDaySet.has(day.date)} onChange={revalidate} />
+                ))
+              : reversedMonths.map((month) => <MonthItem key={month.month} month={month} />)}
           </List.Section>
           <List.Section title="Projects">
             {(data.projects ?? []).map((row) => (
@@ -121,9 +118,7 @@ function DayItem({ day, halfDay, onChange }: { day: SummaryDay; halfDay: boolean
 }
 
 function MonthItem({ month }: { month: SummaryChunk }) {
-  const title = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-    new Date(`${month.from}T00:00:00Z`),
-  );
+  const title = formatMonth(month.from);
   return (
     <List.Item
       icon={{ source: Icon.Calendar, tintColor: balanceColor(month.balance) }}

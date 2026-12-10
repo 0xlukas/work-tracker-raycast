@@ -1,9 +1,11 @@
 import { Action, ActionPanel, Form, Icon, useNavigation } from "@raycast/api";
-import { useForm } from "@raycast/utils";
+import { useCachedPromise, useForm } from "@raycast/utils";
+import { useMemo, useState } from "react";
 import { recordAbsences } from "../lib/absences";
 import { listAbsenceCategories } from "../lib/api";
 import { dayFromPicker, pickerDate, zurichToday } from "../lib/format";
-import { showError, useWorkTracker } from "../lib/ui";
+import type { AbsenceCategory } from "../lib/types";
+import { showError } from "../lib/ui";
 
 interface Values {
   from: Date | null;
@@ -13,12 +15,34 @@ interface Values {
 }
 
 /** Record an absence (vacation by default) on every working day of a range. */
-export function AbsenceForm({ from, category, onSaved }: { from?: string; category?: string; onSaved?: () => void }) {
+export function AbsenceForm({
+  from,
+  category,
+  initialCategories,
+  onSaved,
+}: {
+  from?: string;
+  category?: string;
+  initialCategories?: AbsenceCategory[];
+  onSaved?: () => void;
+}) {
   const { pop } = useNavigation();
-  const { data: categories, isLoading } = useWorkTracker(listAbsenceCategories, []);
-  const start = from ?? zurichToday();
+  const { data: categories, isLoading } = useCachedPromise(listAbsenceCategories, [], {
+    initialData: initialCategories,
+    keepPreviousData: true,
+    onError: () => undefined,
+  });
+  const [initialValues] = useState<Values>(() => {
+    const start = from ?? zurichToday();
+    return {
+      from: pickerDate(start),
+      to: pickerDate(start),
+      category: category ?? "vacation",
+      halfDay: false,
+    };
+  });
   const { handleSubmit, itemProps, values } = useForm<Values>({
-    initialValues: { from: pickerDate(start), to: pickerDate(start), category: category ?? "vacation", halfDay: false },
+    initialValues,
     validation: {
       from: (value) => (value ? undefined : "Pick the first day"),
       to: (value) => (value ? undefined : "Pick the last day"),
@@ -44,7 +68,7 @@ export function AbsenceForm({ from, category, onSaved }: { from?: string; catego
       pop();
     },
   });
-  const active = (categories ?? []).filter((c) => !c.archived);
+  const active = useMemo(() => (categories ?? []).filter((c) => !c.archived), [categories]);
   return (
     <Form
       isLoading={isLoading}

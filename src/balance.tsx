@@ -137,7 +137,7 @@ function OverviewSections({ overview, onRefresh }: { overview: Overview; onRefre
             </ActionPanel>
           }
         />
-        {sync && <SyncItem sync={sync} common={common} />}
+        {sync && <SyncItem sync={sync} today={today} common={common} />}
       </List.Section>
     </>
   );
@@ -180,7 +180,7 @@ function PeriodItem({
   );
 }
 
-function SyncItem({ sync, common }: { sync: NonNullable<Overview["sync"]>; common: ReactNode }) {
+function SyncItem({ sync, today, common }: { sync: NonNullable<Overview["sync"]>; today: string; common: ReactNode }) {
   const problem = sync.paused_until_answered_in_app ?? sync.error;
   if (!sync.enabled && !problem) return null;
   return (
@@ -190,7 +190,7 @@ function SyncItem({ sync, common }: { sync: NonNullable<Overview["sync"]>; commo
         tintColor: problem ? Color.Orange : Color.Green,
       }}
       title={problem ? "Sync needs attention" : "Sync on"}
-      subtitle={problem ?? (sync.last_sync ? `last synced ${shortMoment(sync.last_sync)}` : undefined)}
+      subtitle={problem ?? (sync.last_sync ? `last synced ${shortMoment(sync.last_sync, today)}` : undefined)}
       actions={<ActionPanel>{common}</ActionPanel>}
     />
   );
