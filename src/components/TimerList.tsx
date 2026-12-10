@@ -12,15 +12,23 @@ import {
   popToRoot,
 } from "@raycast/api";
 import { useForm } from "@raycast/utils";
+import { useState } from "react";
 import { discardTimer, getOverview, listProjects, startTimer, stopTimer } from "../lib/api";
-import { formatHours, nowRounded, parseTimeInput, relativeDay, shortMoment } from "../lib/format";
+import { formatHours, nowRounded, parseTimeInput, relativeDay, shortMoment, zurichToday } from "../lib/format";
 import type { Entry, Project } from "../lib/types";
 import { CommonActions, ErrorEmptyView, perform, projectIcon, showError, useWorkTracker } from "../lib/ui";
+
+const nameCollator = new Intl.Collator();
 
 async function load() {
   const [overview, projects] = await Promise.all([getOverview(), listProjects()]);
   // Most recently worked on first, like the projects WorkTracker suggests.
-  projects.sort((a, b) => (b.last_worked ?? "").localeCompare(a.last_worked ?? "") || a.name.localeCompare(b.name));
+  projects.sort((a, b) => {
+    const aWorked = a.last_worked ?? "";
+    const bWorked = b.last_worked ?? "";
+    if (aWorked !== bWorked) return bWorked > aWorked ? 1 : -1;
+    return nameCollator.compare(a.name, b.name);
+  });
   return { timer: overview.timer, projects };
 }
 
@@ -34,6 +42,7 @@ function savedMessage(saved: Entry[], note?: string): string {
 export function TimerList() {
   const { data, isLoading, error, revalidate } = useWorkTracker(load, []);
   const timer = data?.timer;
+  const today = zurichToday();
 
   /** True when it worked; the HUD then closes the window. */
   async function start(project: Project, at?: string): Promise<boolean> {
@@ -84,7 +93,7 @@ export function TimerList() {
               <List.Item
                 icon={{ source: Icon.Stopwatch, tintColor: Color.Red }}
                 title={timer.project ?? "No project"}
-                subtitle={`since ${shortMoment(timer.started)}`}
+                subtitle={`since ${shortMoment(timer.started, today)}`}
                 keywords={["stop", "running"]}
                 accessories={[{ tag: { value: formatHours(timer.elapsed_hours), color: Color.Red } }]}
                 actions={
@@ -119,7 +128,7 @@ export function TimerList() {
                   project.timer_running
                     ? [{ tag: { value: "Running", color: Color.Red } }]
                     : project.last_worked
-                      ? [{ text: relativeDay(project.last_worked), tooltip: "Last worked on" }]
+                      ? [{ text: relativeDay(project.last_worked, today), tooltip: "Last worked on" }]
                       : []
                 }
                 actions={
@@ -155,8 +164,9 @@ export function TimerList() {
 
 /** Ask for the time the timer started or stopped, when it wasn't now. */
 function TimeForm({ title, onSubmit }: { title: string; onSubmit: (at: string) => Promise<boolean> }) {
+  const [initialValues] = useState(() => ({ time: nowRounded(5) }));
   const { handleSubmit, itemProps } = useForm<{ time: string }>({
-    initialValues: { time: nowRounded(5) },
+    initialValues,
     validation: { time: (value) => (value && parseTimeInput(value) ? undefined : "Use HH:MM, e.g. 08:30") },
     async onSubmit(values) {
       // On success the window closes; when WorkTracker refuses, the form stays with the typed time.

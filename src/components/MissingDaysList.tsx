@@ -1,4 +1,6 @@
 import { Action, ActionPanel, Color, Icon, List } from "@raycast/api";
+import { useCachedPromise } from "@raycast/utils";
+import { useCallback, useMemo } from "react";
 import { recordAbsences } from "../lib/absences";
 import { listAbsenceCategories, listDaysWithoutEntries } from "../lib/api";
 import { formatDay, formatHours } from "../lib/format";
@@ -8,29 +10,49 @@ import { AbsenceForm } from "./AbsenceForm";
 import { DayView } from "./DayView";
 import { EntryForm } from "./EntryForm";
 
-async function load() {
-  const [days, categories] = await Promise.all([listDaysWithoutEntries(), listAbsenceCategories()]);
-  return { days, categories: categories.filter((c) => !c.archived) };
-}
-
 /** Past working days without entries or absence, most recent first (WorkTracker's list). */
 export function MissingDaysList() {
-  const { data, isLoading, error, revalidate } = useWorkTracker(load, []);
+  const {
+    data: days,
+    isLoading: isDaysLoading,
+    error: daysError,
+    revalidate: revalidateDays,
+  } = useWorkTracker(listDaysWithoutEntries, []);
+  const {
+    data: allCategories,
+    isLoading: isCategoriesLoading,
+    error: categoriesError,
+    revalidate: revalidateCategories,
+  } = useCachedPromise(listAbsenceCategories, [], { keepPreviousData: true, onError: () => undefined });
+
+  const revalidate = useCallback(() => {
+    revalidateDays();
+    revalidateCategories();
+  }, [revalidateDays, revalidateCategories]);
+
+  const categories = useMemo(() => (allCategories ?? []).filter((c) => !c.archived), [allCategories]);
+  const error = daysError ?? (days ? undefined : categoriesError);
+  const isLoading = isDaysLoading || (!allCategories && isCategoriesLoading);
+
   return (
     <List isLoading={isLoading} navigationTitle="Days Without Entries">
       {error ? (
         <ErrorEmptyView error={error} onRetry={revalidate} />
       ) : (
         <>
-          <List.Section
-            title="Days Without Entries"
-            subtitle={data?.days.length ? String(data.days.length) : undefined}
-          >
-            {data?.days.map((day) => (
-              <MissingDayItem key={day.date} day={day} categories={data.categories} onChange={revalidate} />
+          <List.Section title="Days Without Entries" subtitle={days?.length ? String(days.length) : undefined}>
+            {days?.map((day) => (
+              <MissingDayItem
+                key={day.date}
+                day={day}
+                categories={categories}
+                allCategories={allCategories}
+                onChange={revalidateDays}
+                onRefresh={revalidate}
+              />
             ))}
           </List.Section>
-          {data && data.days.length === 0 && (
+          {days && days.length === 0 && (
             <List.EmptyView
               icon={{ source: Icon.CheckCircle, tintColor: Color.Green }}
               title="All caught up"
@@ -46,11 +68,15 @@ export function MissingDaysList() {
 function MissingDayItem({
   day,
   categories,
+  allCategories,
   onChange,
+  onRefresh,
 }: {
   day: MissingDay;
   categories: AbsenceCategory[];
+  allCategories: AbsenceCategory[] | undefined;
   onChange: () => void;
+  onRefresh: () => void;
 }) {
   async function record(category: AbsenceCategory, halfDay: boolean) {
     await recordAbsences({
@@ -94,7 +120,7 @@ function MissingDayItem({
           <Action.Push
             title="Record Absence for Several Days…"
             icon={Icon.Calendar}
-            target={<AbsenceForm from={day.date} onSaved={onChange} />}
+            target={<AbsenceForm from={day.date} initialCategories={allCategories} onSaved={onChange} />}
           />
           <Action.Push
             title="Show Day"
@@ -102,7 +128,7 @@ function MissingDayItem({
             shortcut={{ modifiers: ["cmd"], key: "d" }}
             target={<DayView initialDay={day.date} />}
           />
-          <CommonActions onRefresh={onChange} />
+          <CommonActions onRefresh={onRefresh} />
         </ActionPanel>
       }
     />

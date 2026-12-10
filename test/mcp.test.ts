@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
+import * as api from "../src/lib/api";
+import { invalidateConnection, resolveConnection, setExplicitConnection, setPlistLoaderForTests } from "../src/lib/config";
 import { callTool, WorkTrackerError } from "../src/lib/mcp";
+import { setPreferenceValuesForTests } from "./stubs/raycast-api";
 
 // A fake assistant server that answers like WorkTracker's (AssistantServer.swift).
 let server: http.Server;
@@ -85,8 +88,10 @@ test("a tool this WorkTracker doesn't have asks for an update", async () => {
 test("a timed-out write may still have been saved", async () => {
   const write = await failure(callTool({ port, key: KEY }, "slow_tool", {}, { write: true, timeoutMs: 100 }));
   assert.equal(write.kind, "unreachable");
+  assert.equal(write.timedOut, true);
   assert.match(write.message, /may still have saved/);
   const read = await failure(callTool({ port, key: KEY }, "slow_tool", {}, { timeoutMs: 100 }));
+  assert.equal(read.timedOut, true);
   assert.doesNotMatch(read.message, /saved/);
 });
 
@@ -95,5 +100,145 @@ test("nothing listening is unreachable", async () => {
   await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
   const freePort = (closed.address() as AddressInfo).port;
   await new Promise<void>((resolve) => closed.close(() => resolve()));
-  assert.equal((await failure(callTool({ port: freePort, key: KEY }, "get_overview"))).kind, "unreachable");
+  const error = await failure(callTool({ port: freePort, key: KEY }, "get_overview"));
+  assert.equal(error.kind, "unreachable");
+  assert.equal(error.timedOut, false);
+});
+
+function plistXml(entries: { enabled?: boolean; key?: string; port?: number }): string {
+  const parts: string[] = [];
+  if (entries.enabled !== undefined) {
+    parts.push(`<key>assistantServerEnabled</key>${entries.enabled ? "<true/>" : "<false/>"}`);
+  }
+  if (entries.key !== undefined) {
+    parts.push(`<key>assistantServerToken</key><string>${entries.key}</string>`);
+  }
+  if (entries.port !== undefined) {
+    parts.push(`<key>assistantServerPort</key><integer>${entries.port}</integer>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>${parts.join("")}</dict></plist>`;
+}
+
+test("parallel resolveConnection calls share a single defaults read", async () => {
+  let reads = 0;
+  setPlistLoaderForTests(async () => {
+    reads++;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    return plistXml({ enabled: true, key: KEY, port });
+  });
+  try {
+    const results = await Promise.all([resolveConnection(), resolveConnection(), resolveConnection()]);
+    assert.equal(reads, 1);
+    for (const connection of results) {
+      assert.deepEqual(connection, { port, key: KEY });
+    }
+  } finally {
+    setPlistLoaderForTests(undefined);
+  }
+});
+
+test("stale cached key refreshes and retries once on 401", async () => {
+  let reads = 0;
+  let currentKey = "stale-key";
+  setPlistLoaderForTests(async () => {
+    reads++;
+    return plistXml({ enabled: true, key: currentKey, port });
+  });
+  try {
+    // Seed cache with the stale key.
+    assert.deepEqual(await resolveConnection(), { port, key: "stale-key" });
+    assert.equal(reads, 1);
+
+    // WorkTracker rotated its key; api.getOverview() should refresh and succeed transparently.
+    currentKey = KEY;
+    const overview = await api.getOverview();
+    assert.equal(overview.today.worked, 1.5);
+    assert.equal(reads, 2);
+
+    // Subsequent call uses the newly cached key without re-reading defaults.
+    await api.getOverview();
+    assert.equal(reads, 2);
+  } finally {
+    setPlistLoaderForTests(undefined);
+  }
+});
+
+test("stale cached port refreshes and retries once on connection refused", async () => {
+  const closed = http.createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const deadPort = (closed.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+  let reads = 0;
+  let currentPort = deadPort;
+  setPlistLoaderForTests(async () => {
+    reads++;
+    return plistXml({ enabled: true, key: KEY, port: currentPort });
+  });
+  try {
+    assert.deepEqual(await resolveConnection(), { port: deadPort, key: KEY });
+    currentPort = port;
+    const overview = await api.getOverview();
+    assert.equal(overview.today.worked, 1.5);
+    assert.equal(reads, 2);
+  } finally {
+    setPlistLoaderForTests(undefined);
+  }
+});
+
+test("connection refused throws 'off' when WorkTracker's assistant server was turned off", async () => {
+  const closed = http.createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const deadPort = (closed.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => closed.close(() => resolve()));
+
+  let enabled = true;
+  setPlistLoaderForTests(async () => plistXml({ enabled, key: KEY, port: deadPort }));
+  try {
+    await resolveConnection();
+    enabled = false;
+    const error = await failure(api.getOverview());
+    assert.equal(error.kind, "off");
+  } finally {
+    setPlistLoaderForTests(undefined);
+  }
+});
+
+test("unchanged credentials after 401 rethrow unauthorized without extra retry", async () => {
+  let reads = 0;
+  setPlistLoaderForTests(async () => {
+    reads++;
+    return plistXml({ enabled: true, key: "still-wrong", port });
+  });
+  try {
+    await resolveConnection();
+    const error = await failure(api.getOverview());
+    assert.equal(error.kind, "unauthorized");
+    assert.equal(reads, 2);
+  } finally {
+    setPlistLoaderForTests(undefined);
+  }
+});
+
+test("explicit connection and preference overrides bypass cache and do not refresh on 401", async () => {
+  let reads = 0;
+  setPlistLoaderForTests(async () => {
+    reads++;
+    return plistXml({ enabled: true, key: KEY, port });
+  });
+  try {
+    setExplicitConnection({ port, key: "wrong" });
+    assert.equal((await failure(api.getOverview())).kind, "unauthorized");
+    assert.equal(reads, 0);
+    setExplicitConnection(undefined);
+
+    setPreferenceValuesForTests({ serverKey: "wrong-override", serverPort: String(port) });
+    assert.equal((await failure(api.getOverview())).kind, "unauthorized");
+    assert.equal(reads, 0);
+  } finally {
+    setExplicitConnection(undefined);
+    setPreferenceValuesForTests({});
+    invalidateConnection();
+    setPlistLoaderForTests(undefined);
+  }
 });

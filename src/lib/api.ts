@@ -1,5 +1,5 @@
-import { resolveConnection } from "./config";
-import { callTool } from "./mcp";
+import { invalidateConnection, isFixedConnection, resolveConnection } from "./config";
+import { callTool, WorkTrackerError, type CallOptions, type Connection } from "./mcp";
 import type {
   Absence,
   AbsenceCategory,
@@ -17,17 +17,49 @@ import type {
 } from "./types";
 
 /**
+ * Whether to re-read WorkTracker's connection and try once more. A change is retried only
+ * when it certainly wasn't carried out (key refused, connection refused), so it can never
+ * be saved twice.
+ */
+function shouldRefreshConnection(error: unknown, write: boolean): boolean {
+  if (!(error instanceof WorkTrackerError)) return false;
+  if (error.kind === "unauthorized") return true;
+  if (error.kind === "unreachable" && !error.timedOut) return !write || error.refused;
+  return false;
+}
+
+/**
  * WorkTracker's tools, typed. Everything goes through the app's assistant server, so the
  * app's rules apply (no overlapping entries, archived projects take no entries, …), the
  * numbers are the app's own and changes sync to the other Macs.
  */
+async function invoke<T>(name: string, args: Record<string, unknown>, options?: CallOptions): Promise<T> {
+  const fixed = isFixedConnection();
+  const connection = await resolveConnection();
+  try {
+    return await callTool<T>(connection, name, args, options);
+  } catch (error) {
+    if (fixed || !shouldRefreshConnection(error, options?.write ?? false)) throw error;
+    invalidateConnection(connection);
+    let refreshed: Connection;
+    try {
+      refreshed = await resolveConnection({ force: true });
+    } catch (refreshError) {
+      if (refreshError instanceof WorkTrackerError && refreshError.kind === "off") throw refreshError;
+      throw error;
+    }
+    if (refreshed.port === connection.port && refreshed.key === connection.key) throw error;
+    return callTool<T>(refreshed, name, args, options);
+  }
+}
+
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  return callTool<T>(await resolveConnection(), name, args);
+  return invoke<T>(name, args);
 }
 
 /** A tool that changes data. */
 async function change<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  return callTool<T>(await resolveConnection(), name, args, { write: true });
+  return invoke<T>(name, args, { write: true });
 }
 
 // Reading

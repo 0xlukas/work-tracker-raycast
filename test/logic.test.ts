@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeSkipped, replacedAbsences } from "../src/lib/absence-rules";
 import { callsNewestFirst, recentCalls } from "../src/lib/calls";
-import { parseOverride } from "../src/lib/config";
+import { parseOverride, parsePlistDefaults } from "../src/lib/config";
 import { changedFields, defaultProject, freeSlot } from "../src/lib/entries";
 import { addDays, minutesOf, momentFromPicker, shortMoment, timeOf } from "../src/lib/format";
 import type { Absence, Call } from "../src/lib/types";
@@ -186,4 +186,51 @@ test("a new entry's project: Other first, as in the app", () => {
     "B",
   );
   assert.equal(defaultProject([]), undefined);
+});
+
+test("parses WorkTracker defaults XML plist including entities and nested dicts", () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>nested</key>
+  <dict>
+    <key>assistantServerEnabled</key>
+    <false/>
+    <key>assistantServerToken</key>
+    <string>wrong-nested</string>
+  </dict>
+  <key>assistantServerEnabled</key>
+  <true/>
+  <key>assistantServerToken</key>
+  <string>a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&#33;&#x21;&amp;lt;</string>
+  <key>assistantServerPort</key>
+  <integer>47616</integer>
+</dict>
+</plist>`;
+  assert.deepEqual(parsePlistDefaults(xml), {
+    enabled: true,
+    key: 'a&b<c>"d"\'e!!&lt;',
+    port: "47616",
+  });
+
+  // Integer 1 for enabled, string port.
+  const intEnabled = `<plist><dict>
+    <key>assistantServerEnabled</key><integer>1</integer>
+    <key>assistantServerToken</key><string>tok</string>
+    <key>assistantServerPort</key><string>47700</string>
+  </dict></plist>`;
+  assert.deepEqual(parsePlistDefaults(intEnabled), { enabled: true, key: "tok", port: "47700" });
+
+  // Disabled, empty dict, empty string token.
+  assert.deepEqual(parsePlistDefaults("<plist><dict/></plist>"), {
+    enabled: false,
+    key: undefined,
+    port: undefined,
+  });
+  const disabled = `<plist><dict>
+    <key>assistantServerEnabled</key><false/>
+    <key>assistantServerToken</key><string/>
+  </dict></plist>`;
+  assert.deepEqual(parsePlistDefaults(disabled), { enabled: false, key: undefined, port: undefined });
 });

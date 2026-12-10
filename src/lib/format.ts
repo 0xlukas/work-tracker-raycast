@@ -33,22 +33,47 @@ export function zurichToday(now: Date = new Date()): string {
   return zurichParts(now).day;
 }
 
+let zurichFormatter: Intl.DateTimeFormat | undefined;
+
+function getZurichFormatter(): Intl.DateTimeFormat {
+  return (zurichFormatter ??= new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZURICH,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }));
+}
+
 /** The Zurich day and time of a moment. */
 export function zurichParts(moment: Date): { day: string; time: string } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: ZURICH,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(moment)
-      .map((part) => [part.type, part.value]),
-  );
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+  let year = "";
+  let month = "";
+  let day = "";
+  let hour = "";
+  let minute = "";
+  for (const part of getZurichFormatter().formatToParts(moment)) {
+    switch (part.type) {
+      case "year":
+        year = part.value;
+        break;
+      case "month":
+        month = part.value;
+        break;
+      case "day":
+        day = part.value;
+        break;
+      case "hour":
+        hour = part.value;
+        break;
+      case "minute":
+        minute = part.value;
+        break;
+    }
+  }
+  return { day: `${year}-${month}-${day}`, time: `${hour}:${minute}` };
 }
 
 function utcDate(day: string): Date {
@@ -106,22 +131,47 @@ export function shortMoment(moment: string, today: string = zurichToday()): stri
   return day === today ? time : `${formatDay(day, day.slice(0, 4) === today.slice(0, 4) ? "short" : "medium")} ${time}`;
 }
 
-/** `Monday, 23 November 2026` (long) or `Mon 23 Nov` (short). */
-export function formatDay(day: string, style: "long" | "short" | "medium" = "long"): string {
-  const options: Intl.DateTimeFormatOptions =
-    style === "long"
-      ? { weekday: "long", day: "numeric", month: "long", year: "numeric" }
-      : style === "medium"
-        ? { weekday: "short", day: "numeric", month: "short", year: "numeric" }
-        : { weekday: "short", day: "numeric", month: "short" };
-  return new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" }).format(utcDate(day));
+type DayStyle = "long" | "short" | "medium";
+const dayFormatters: Partial<Record<DayStyle, Intl.DateTimeFormat>> = {};
+
+function getDayFormatter(style: DayStyle): Intl.DateTimeFormat {
+  let formatter = dayFormatters[style];
+  if (!formatter) {
+    const options: Intl.DateTimeFormatOptions =
+      style === "long"
+        ? { weekday: "long", day: "numeric", month: "long", year: "numeric" }
+        : style === "medium"
+          ? { weekday: "short", day: "numeric", month: "short", year: "numeric" }
+          : { weekday: "short", day: "numeric", month: "short" };
+    formatter = new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" });
+    dayFormatters[style] = formatter;
+  }
+  return formatter;
 }
+
+/** `Monday, 23 November 2026` (long) or `Mon 23 Nov` (short). */
+export function formatDay(day: string, style: DayStyle = "long"): string {
+  return getDayFormatter(style).format(utcDate(day));
+}
+
+let monthFormatter: Intl.DateTimeFormat | undefined;
+
+/** `November 2026`. */
+export function formatMonth(day: string): string {
+  monthFormatter ??= new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  return monthFormatter.format(utcDate(day));
+}
+
+let relativeAnchor: { today: string; yesterday: string; tomorrow: string } | undefined;
 
 /** `Today`, `Yesterday` or `Mon 23 Nov`. */
 export function relativeDay(day: string, today: string = zurichToday()): string {
+  if (relativeAnchor?.today !== today) {
+    relativeAnchor = { today, yesterday: addDays(today, -1), tomorrow: addDays(today, 1) };
+  }
   if (day === today) return "Today";
-  if (day === addDays(today, -1)) return "Yesterday";
-  if (day === addDays(today, 1)) return "Tomorrow";
+  if (day === relativeAnchor.yesterday) return "Yesterday";
+  if (day === relativeAnchor.tomorrow) return "Tomorrow";
   return formatDay(day, day.slice(0, 4) === today.slice(0, 4) ? "short" : "medium");
 }
 

@@ -1,5 +1,5 @@
 import { Action, ActionPanel, Alert, Color, Icon, Keyboard, List, confirmAlert } from "@raycast/api";
-import { useState, type ReactElement } from "react";
+import { useMemo, useState, type ReactElement } from "react";
 import { getVacation, listAbsences, removeAbsences } from "../lib/api";
 import { dayCount, formatDay, formatDays, zurichToday } from "../lib/format";
 import type { Absence } from "../lib/types";
@@ -13,10 +13,10 @@ async function load(year: number) {
 
 /** A year's vacation allowance (WorkTracker's numbers) and its absences. */
 export function VacationView() {
-  const thisYear = Number(zurichToday().slice(0, 4));
+  const today = zurichToday();
+  const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
   const { data, isLoading, error, revalidate } = useWorkTracker(load, [year]);
-  const today = zurichToday();
 
   const recordAction = (
     <Action.Push
@@ -29,9 +29,17 @@ export function VacationView() {
   const common = <CommonActions onRefresh={revalidate} />;
 
   const vacation = data?.vacation;
-  const absences = data?.absences ?? [];
-  const upcoming = absences.filter((a) => a.date >= today);
-  const past = absences.filter((a) => a.date < today).reverse();
+  const { upcoming, past } = useMemo(() => {
+    const absences = data?.absences ?? [];
+    const upcomingList: Absence[] = [];
+    const pastList: Absence[] = [];
+    for (const absence of absences) {
+      if (absence.date >= today) upcomingList.push(absence);
+      else pastList.push(absence);
+    }
+    pastList.reverse();
+    return { upcoming: upcomingList, past: pastList };
+  }, [data?.absences, today]);
 
   return (
     <List

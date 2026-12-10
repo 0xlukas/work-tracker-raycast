@@ -28,12 +28,19 @@ export interface Connection {
 export type ErrorKind = "off" | "unreachable" | "unauthorized" | "outdated" | "server" | "tool";
 
 export class WorkTrackerError extends Error {
+  readonly timedOut: boolean;
+  /** The connection was refused: the request never reached anyone. */
+  readonly refused: boolean;
+
   constructor(
     message: string,
     readonly kind: ErrorKind,
+    options?: { timedOut?: boolean; refused?: boolean },
   ) {
     super(message);
     this.name = "WorkTrackerError";
+    this.timedOut = options?.timedOut ?? false;
+    this.refused = options?.refused ?? false;
   }
 }
 
@@ -77,9 +84,13 @@ export async function callTool<T>(
           ? "WorkTracker didn't answer in time, but it may still have saved the change. Check in WorkTracker before trying again."
           : "WorkTracker didn't answer in time. It may be waiting for you in its window (a sync question, for example).",
         "unreachable",
+        { timedOut: true },
       );
     }
-    throw new WorkTrackerError(`Nothing answers on port ${connection.port}. Is WorkTracker running?`, "unreachable");
+    const code = (error as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+    throw new WorkTrackerError(`Nothing answers on port ${connection.port}. Is WorkTracker running?`, "unreachable", {
+      refused: code === "ECONNREFUSED",
+    });
   }
 
   if (response.status === 401) {
